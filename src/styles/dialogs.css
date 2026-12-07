@@ -1,0 +1,65 @@
+/* Accessible native <dialog> styles adhering to Modern Web Guidance */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+  color: var(--ink-body);
+  box-shadow: var(--shadow-lg);
+  padding: 0;
+  max-width: min(94vw, 680px);
+  width: 100%;
+  max-height: 90dvh;
+  overflow: auto;
+  direction: rtl;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(20, 41, 75, 0.52);
+  backdrop-filter: blur(3px);
+}
+
+dialog.dialog-wide:modal {
+  max-width: min(96vw, 880px);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg-surface);
+  z-index: 2;
+}
+
+.dialog-header h1,
+.dialog-header h2 {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  margin: 0;
+}
+
+.dialog-body {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+}

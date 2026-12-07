@@ -1,0 +1,105 @@
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print,
+  .app-header,
+  .app-rail,
+  .mobile-bottom-nav,
+  .preview-toolbar,
+  .editor-drawer,
+  .status-banner,
+  .genizah-bar {
+    display: none !important;
+  }
+
+  .app-shell,
+  .app-main,
+  .preview-stage {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  .print-sheet {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-family: 'David Libre', 'David', serif !important;
+  }
+
+  .print-sheet.border-classic {
+    border: 2.5px solid #1e293b !important;
+    padding: 8mm !important;
+  }
+
+  .print-sheet.border-trees {
+    border: 3px double #1e293b !important;
+    padding: 8mm !important;
+  }
+
+  .print-sheet.bw-mode,
+  .print-sheet.bw-mode * {
+    color: #000000 !important;
+    background-color: transparent !important;
+    border-color: #000000 !important;
+  }
+
+  .print-sheet.bw-mode .sheet-box-highlight,
+  .print-sheet.bw-mode .word-bank-box,
+  .print-sheet.bw-mode .clue-card {
+    background-color: #f4f4f4 !important;
+    border: 1.5px solid #000000 !important;
+  }
+
+  .print-sheet.bw-mode .cw-cell-black {
+    background-color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .two-columns {
+    column-count: 2 !important;
+    column-gap: 9mm !important;
+    column-rule: 1px solid #334155 !important;
+  }
+
+  .q-block,
+  .ws-grid-wrap,
+  .cw-grid-wrap,
+  .station-card,
+  .bingo-card,
+  .memory-grid,
+  .domino-card,
+  .parents-sign-box {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .answer-key-page,
+  .page-break-before {
+    break-before: page;
+    page-break-before: always;
+  }
+}

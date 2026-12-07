@@ -1,0 +1,47 @@
+:root {
+  /* Warm Parchment & Sapphire Pedagogical Palette */
+  --bg-page: #FAF8F4;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #F2EEE6;
+  --bg-hover: #EAE4D8;
+  --bg-nav: #14294B;
+  --bg-nav-hover: #1E3A67;
+
+  --ink-primary: #14294B;
+  --ink-body: #1E293B;
+  --ink-muted: #5A6577;
+  --ink-on-dark: #F8FAFC;
+
+  --accent-gold: #B8862D;
+  --accent-gold-bright: #D4A037;
+  --accent-gold-soft: #FBF4E4;
+  --accent-sapphire: #1D4ED8;
+  --accent-sapphire-soft: #EEF4FF;
+
+  --ok: #15803D;
+  --ok-soft: #EAF8EE;
+  --warn: #B45309;
+  --warn-soft: #FEF4E2;
+  --danger: #B91C1C;
+  --danger-soft: #FDECEC;
+
+  --border: #E2DBD0;
+  --border-strong: #C9BFAE;
+
+  --shadow-sm: 0 1px 3px rgba(20, 41, 75, 0.06);
+  --shadow-md: 0 6px 20px rgba(20, 41, 75, 0.08);
+  --shadow-lg: 0 14px 36px rgba(20, 41, 75, 0.14);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  --font-ui: 'Heebo', 'Assistant', system-ui, -apple-system, sans-serif;
+  --font-sheet: 'David Libre', 'David', 'Frank Ruhl Libre', serif;
+  --font-display: 'Frank Ruhl Libre', 'David Libre', serif;
+
+  --header-height: 64px;
+  --nav-width: 248px;
+  --bottom-bar-height: 68px;
+}
