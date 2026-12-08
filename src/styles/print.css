@@ -20,21 +20,28 @@
   .editor-drawer,
   .status-banner,
   .genizah-bar,
-  .page-break-guide {
+  .page-break-guide,
+  .sheet-zoom-hint,
+  .sheet-zoom-dialog {
     display: none !important;
   }
 
   .app-shell,
   .app-main,
-  .preview-stage {
+  .preview-stage,
+  .sheet-scale-viewport,
+  .sheet-scale-inner {
     display: block !important;
     width: 100% !important;
     max-width: none !important;
+    height: auto !important;
     margin: 0 !important;
     padding: 0 !important;
     background: transparent !important;
     box-shadow: none !important;
     border: none !important;
+    overflow: visible !important;
+    transform: none !important;
   }
 
   .print-sheet {

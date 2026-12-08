@@ -172,8 +172,13 @@ export const App: React.FC = () => {
       }
 
       const cur = stateRef.current;
+      const openDialog = document.querySelector(
+        'dialog[open]',
+      ) as HTMLDialogElement | null;
       if (cur.exitDialogOpen) {
         setExitDialogOpen(false);
+      } else if (openDialog) {
+        openDialog.close();
       } else if (cur.projectorDoc) {
         setProjectorDoc(null);
       } else if (cur.activeDoc) {

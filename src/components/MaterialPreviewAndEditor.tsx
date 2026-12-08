@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,11 +9,14 @@ import {
   FileText,
   FolderUp,
   Mail,
+  Maximize2,
   Play,
   Printer,
   RefreshCw,
   Share2,
   Sparkles,
+  X,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -103,6 +106,58 @@ export const MaterialPreviewAndEditor: React.FC<
     );
   }, []);
   const currentTargetPages = resolveTargetPages(doc);
+
+  // Responsive A4 preview scaling (zero horizontal scroll on mobile & desktop) + full-size tap viewer
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const innerSheetRef = useRef<HTMLDivElement | null>(null);
+  const zoomDialogRef = useRef<HTMLDialogElement | null>(null);
+  const [previewScale, setPreviewScale] = useState(1);
+  const [sheetNaturalHeight, setSheetNaturalHeight] = useState(1050);
+  const [fullSizeOpen, setFullSizeOpen] = useState(false);
+  const [zoomPercent, setZoomPercent] = useState<100 | 125>(100);
+
+  useEffect(() => {
+    const stageEl = stageRef.current;
+    if (!stageEl) return;
+    const updateScale = () => {
+      const style = window.getComputedStyle(stageEl);
+      const padX =
+        (parseFloat(style.paddingLeft) || 0) +
+        (parseFloat(style.paddingRight) || 0);
+      const availWidth = Math.max(240, stageEl.clientWidth - padX);
+      const nextScale = availWidth < 794 ? Math.max(0.28, availWidth / 794) : 1;
+      setPreviewScale((prev) =>
+        Math.abs(prev - nextScale) < 0.004 ? prev : nextScale,
+      );
+    };
+    updateScale();
+    const ro = new ResizeObserver(updateScale);
+    ro.observe(stageEl);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const innerEl = innerSheetRef.current;
+    if (!innerEl) return;
+    const updateHeight = () => {
+      const h = innerEl.scrollHeight || 1050;
+      setSheetNaturalHeight((prev) => (Math.abs(prev - h) < 2 ? prev : h));
+    };
+    updateHeight();
+    const ro = new ResizeObserver(updateHeight);
+    ro.observe(innerEl);
+    return () => ro.disconnect();
+  }, [doc.id, doc.updatedAt, showAnswerKey, bundleSubView]);
+
+  useEffect(() => {
+    const dlg = zoomDialogRef.current;
+    if (!dlg) return;
+    if (fullSizeOpen) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [fullSizeOpen]);
 
   // Dialogs
   const [auditOpen, setAuditOpen] = useState(false);
@@ -903,16 +958,143 @@ export const MaterialPreviewAndEditor: React.FC<
         </div>
       ) : null}
 
-      {/* Live A4 Sheet */}
-      <div className="preview-stage">
-        <WorksheetPaper
-          doc={doc}
-          showAnswerKeyPage={showAnswerKey}
-          highlightPuzzleAnswers={highlightAnswers}
-          bundleSubView={bundleSubView}
-          onFitStatusChange={handleFitStatusChange}
-        />
+      {/* Live A4 Sheet — scaled to fit viewport width cleanly without horizontal scroll */}
+      <div ref={stageRef} className="preview-stage">
+        {previewScale < 0.98 ? (
+          <div className="sheet-zoom-hint no-print">
+            <span>
+              תצוגה מוקטנת מותאמת למסך ({Math.round(previewScale * 100)}%) — לחץ על הדף לצפייה בגודל מלא
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => setFullSizeOpen(true)}
+            >
+              <Maximize2 size={15} />
+              <span>הגדל לגודל מלא</span>
+            </button>
+          </div>
+        ) : null}
+
+        <div
+          dir="ltr"
+          className={`sheet-scale-viewport ${previewScale < 0.98 ? 'is-scaled' : ''}`}
+          style={{
+            width: Math.round(794 * previewScale),
+            height: Math.ceil(sheetNaturalHeight * previewScale),
+          }}
+          role={previewScale < 0.98 ? 'button' : undefined}
+          tabIndex={previewScale < 0.98 ? 0 : undefined}
+          aria-label={
+            previewScale < 0.98
+              ? 'לחץ לצפייה בדף בגודל מלא'
+              : undefined
+          }
+          onClick={() => {
+            if (previewScale < 0.98) setFullSizeOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (previewScale < 0.98 && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              setFullSizeOpen(true);
+            }
+          }}
+        >
+          <div
+            ref={innerSheetRef}
+            className="sheet-scale-inner"
+            style={{
+              transform: previewScale < 1 ? `scale(${previewScale})` : 'none',
+            }}
+          >
+            <WorksheetPaper
+              doc={doc}
+              showAnswerKeyPage={showAnswerKey}
+              highlightPuzzleAnswers={highlightAnswers}
+              bundleSubView={bundleSubView}
+              onFitStatusChange={handleFitStatusChange}
+            />
+          </div>
+        </div>
       </div>
+
+      {/* Full-Size Sheet Zoom Viewer (opened when tapping miniature sheet on mobile / narrow screens) */}
+      <dialog
+        ref={zoomDialogRef}
+        className="sheet-zoom-dialog no-print"
+        onClose={() => setFullSizeOpen(false)}
+      >
+        <div className="sheet-zoom-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <ZoomIn size={18} />
+            <strong>תצוגה בגודל מלא — {doc.title}</strong>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className={`btn btn-sm ${zoomPercent === 100 ? 'btn-gold' : ''}`}
+              onClick={() => setZoomPercent(100)}
+            >
+              100%
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm ${zoomPercent === 125 ? 'btn-gold' : ''}`}
+              onClick={() => setZoomPercent(125)}
+            >
+              125%
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => {
+                setFullSizeOpen(false);
+                window.setTimeout(() => window.print(), 60);
+              }}
+            >
+              <Printer size={15} />
+              <span>הדפס / PDF</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setFullSizeOpen(false)}
+            >
+              <X size={16} />
+              <span>סגור</span>
+            </button>
+          </div>
+        </div>
+        <div className="sheet-zoom-body">
+          {fullSizeOpen ? (
+            <div
+              dir="ltr"
+              className="sheet-zoom-canvas"
+              style={{
+                width: Math.round(794 * (zoomPercent / 100)),
+              }}
+            >
+              <div
+                style={{
+                  width: 794,
+                  transform:
+                    zoomPercent !== 100
+                      ? `scale(${zoomPercent / 100})`
+                      : 'none',
+                  transformOrigin: 'top left',
+                }}
+              >
+                <WorksheetPaper
+                  doc={doc}
+                  showAnswerKeyPage={showAnswerKey}
+                  highlightPuzzleAnswers={highlightAnswers}
+                  bundleSubView={bundleSubView}
+                />
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </dialog>
 
       {/* Genizah Audit Modal */}
       <AppDialog
