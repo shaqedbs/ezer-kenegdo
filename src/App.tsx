@@ -21,6 +21,8 @@ import { SettingsAndSetup } from './components/SettingsAndSetup';
 import { MaterialPreviewAndEditor } from './components/MaterialPreviewAndEditor';
 import { InteractiveQuizPlayer } from './components/InteractiveQuizPlayer';
 import { InteractiveEscapeRoom } from './components/InteractiveEscapeRoom';
+import { AppDialog } from './components/AppDialog';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 type NavTab =
   | 'create'
@@ -31,6 +33,7 @@ type NavTab =
 
 const SETTINGS_STORAGE_KEY = 'ezer_kenegdo_settings_v1';
 const LIBRARY_STORAGE_KEY = 'ezer_kenegdo_library_v1';
+const UNLOCK_SESSION_KEY = 'ezer_kenegdo_unlocked_at';
 
 function loadStoredSettings(): AppSettings {
   try {
@@ -39,6 +42,20 @@ function loadStoredSettings(): AppSettings {
     return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   } catch {
     return DEFAULT_SETTINGS;
+  }
+}
+
+function loadInitialUnlockState(settings: AppSettings): boolean {
+  if (!settings.pinHash || !settings.pinSalt) return false;
+  try {
+    const raw = sessionStorage.getItem(UNLOCK_SESSION_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts)) return false;
+    const maxMs = Math.max(1, settings.autoLockMinutes) * 60 * 1000;
+    return Date.now() - ts < maxMs;
+  } catch {
+    return false;
   }
 }
 
@@ -62,8 +79,11 @@ function loadStoredLibrary(): MaterialDocument[] {
 export const App: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>(loadStoredSettings);
   const [library, setLibrary] = useState<MaterialDocument[]>(loadStoredLibrary);
-  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() =>
+    loadInitialUnlockState(loadStoredSettings()),
+  );
   const [lockReason, setLockReason] = useState<string | undefined>(undefined);
+  const [exitDialogOpen, setExitDialogOpen] = useState(false);
 
   const [activeTab, setActiveTab] = useState<NavTab>('create');
   const [activeDoc, setActiveDoc] = useState<MaterialDocument | null>(null);
@@ -76,6 +96,13 @@ export const App: React.FC = () => {
   );
 
   const lastActivityRef = useRef<number>(Date.now());
+  const stateRef = useRef({
+    activeTab,
+    activeDoc,
+    projectorDoc,
+    exitDialogOpen,
+  });
+  stateRef.current = { activeTab, activeDoc, projectorDoc, exitDialogOpen };
 
   const saveSettings = useCallback((next: AppSettings) => {
     setSettings(next);
@@ -95,40 +122,85 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  const upsertLibraryDoc = useCallback(
-    (doc: MaterialDocument) => {
-      setLibrary((prev) => {
-        const exists = prev.some((d) => d.id === doc.id);
-        const next = exists
-          ? prev.map((d) => (d.id === doc.id ? doc : d))
-          : [doc, ...prev];
-        try {
-          localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(next));
-        } catch {
-          // ignore
-        }
-        return next;
-      });
-    },
-    [],
-  );
+  const upsertLibraryDoc = useCallback((doc: MaterialDocument) => {
+    setLibrary((prev) => {
+      const exists = prev.some((d) => d.id === doc.id);
+      const next = exists
+        ? prev.map((d) => (d.id === doc.id ? doc : d))
+        : [doc, ...prev];
+      try {
+        localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
-  const handleQuickLock = useCallback(
-    async (reason?: string) => {
-      await revokeGoogleSession();
-      setProjectorDoc(null);
-      setIsUnlocked(false);
-      setLockReason(reason);
-    },
-    [],
-  );
+  const handleQuickLock = useCallback(async (reason?: string) => {
+    try {
+      sessionStorage.removeItem(UNLOCK_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    await revokeGoogleSession();
+    setExitDialogOpen(false);
+    setProjectorDoc(null);
+    setIsUnlocked(false);
+    setLockReason(reason);
+  }, []);
+
+  // Android / Mobile Back Button Navigation & Exit Confirmation Guard
+  useEffect(() => {
+    if (!isUnlocked) return;
+
+    try {
+      if (!window.history.state?.ezerActive) {
+        window.history.replaceState({ ezerGuard: true }, '');
+        window.history.pushState({ ezerActive: true }, '');
+      }
+    } catch {
+      // ignore history errors
+    }
+
+    const onPopState = () => {
+      // Immediately keep the app active in history so Android doesn't close it unprompted
+      try {
+        window.history.pushState({ ezerActive: true }, '');
+      } catch {
+        // ignore
+      }
+
+      const cur = stateRef.current;
+      if (cur.exitDialogOpen) {
+        setExitDialogOpen(false);
+      } else if (cur.projectorDoc) {
+        setProjectorDoc(null);
+      } else if (cur.activeDoc) {
+        setActiveDoc(null);
+      } else if (cur.activeTab !== 'create') {
+        setActiveTab('create');
+      } else {
+        setExitDialogOpen(true);
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [isUnlocked]);
 
   // 15-minute (or configured) Classroom Auto-Lock Idle Watcher
   useEffect(() => {
     if (!isUnlocked) return;
 
     const resetActivity = () => {
-      lastActivityRef.current = Date.now();
+      const now = Date.now();
+      lastActivityRef.current = now;
+      try {
+        sessionStorage.setItem(UNLOCK_SESSION_KEY, String(now));
+      } catch {
+        // ignore
+      }
     };
 
     const events = [
@@ -146,7 +218,7 @@ export const App: React.FC = () => {
     const intervalId = window.setInterval(() => {
       // Do not auto-lock while actively projecting a class quiz/escape room
       if (projectorDoc) {
-        lastActivityRef.current = Date.now();
+        resetActivity();
         return;
       }
       const timeoutSec = Math.max(1, settings.autoLockMinutes) * 60;
@@ -175,7 +247,13 @@ export const App: React.FC = () => {
         settings={settings}
         reasonMessage={lockReason}
         onUnlock={() => {
-          lastActivityRef.current = Date.now();
+          const now = Date.now();
+          lastActivityRef.current = now;
+          try {
+            sessionStorage.setItem(UNLOCK_SESSION_KEY, String(now));
+          } catch {
+            // ignore
+          }
           setIdleRemainingSec(settings.autoLockMinutes * 60);
           setLockReason(undefined);
           setIsUnlocked(true);
@@ -361,6 +439,7 @@ export const App: React.FC = () => {
 
       {/* Main Content Area */}
       <main className="app-main">
+        <ErrorBoundary onReset={() => setActiveDoc(null)}>
         {activeDoc ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div
@@ -468,6 +547,7 @@ export const App: React.FC = () => {
             onUpdateSettings={saveSettings}
           />
         ) : null}
+        </ErrorBoundary>
       </main>
 
       {/* Mobile Bottom 5-Tab Navigation Bar */}
@@ -532,6 +612,38 @@ export const App: React.FC = () => {
           <span>הגדרות</span>
         </button>
       </nav>
+
+      {/* Exit Confirmation Dialog when pressing Back on the home screen */}
+      <AppDialog
+        open={exitDialogOpen}
+        onClose={() => setExitDialogOpen(false)}
+        title="יציאה מהאפליקציה"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-primary"
+              autoFocus
+              onClick={() => setExitDialogOpen(false)}
+            >
+              הישאר באפליקציה
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={() =>
+                handleQuickLock('יצאת מהאפליקציה בצורה בטוחה.')
+              }
+            >
+              נעל וצא
+            </button>
+          </>
+        }
+      >
+        <p style={{ margin: 0 }}>
+          האם אתה בטוח שברצונך לצאת ולנעול את <strong>עזר כנגדו</strong>?
+        </p>
+      </AppDialog>
     </div>
   );
 };

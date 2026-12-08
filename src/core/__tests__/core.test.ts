@@ -11,6 +11,7 @@ import { buildMatchingMivdak } from '../matchingQuiz';
 import { generateBingoBoards } from '../bingoEngine';
 import { createDemoMaterial } from '../defaults';
 import { exportMaterialToDocx } from '../../exporters/docxExporter';
+import { normalizePayload } from '../../services/geminiService';
 
 describe('genizahGuard', () => {
   it('replaces Tetragrammaton and Elohim (with and without nikud) safely', () => {
@@ -164,6 +165,45 @@ describe('docxExporter', () => {
       const doc = createDemoMaterial(kind);
       const blob = await exportMaterialToDocx(doc, null);
       expect(blob.size).toBeGreaterThan(1500);
+    }
+  });
+});
+
+describe('normalizePayload', () => {
+  it('safely normalizes empty/partial AI JSON without undefined arrays', () => {
+    const types = [
+      'worksheet',
+      'daf_kesher_bundle',
+      'summary',
+      'wordsearch',
+      'crossword',
+      'quiz',
+      'escape_room_digital',
+      'escape_room_print',
+      'games_cards',
+      'lesson_plan',
+      'life_skills',
+    ] as const;
+
+    for (const mt of types) {
+      const payload = normalizePayload(
+        {
+          materialType: mt,
+          context: 'class_b',
+          gradeLabel: 'כיתה ב׳',
+          gender: 'boys',
+          nikud: 'full',
+          subject: 'torah',
+          topic: 'בדיקה',
+        },
+        {},
+      );
+      expect(payload.type).toBe(mt);
+      if (payload.type === 'worksheet') expect(Array.isArray(payload.sections)).toBe(true);
+      if (payload.type === 'quiz') expect(Array.isArray(payload.questions)).toBe(true);
+      if (payload.type === 'wordsearch') expect(Array.isArray(payload.words)).toBe(true);
+      if (payload.type === 'crossword') expect(Array.isArray(payload.entries)).toBe(true);
+      if (payload.type === 'lesson_plan') expect(Array.isArray(payload.steps)).toBe(true);
     }
   });
 });

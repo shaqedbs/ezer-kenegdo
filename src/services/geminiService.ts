@@ -306,6 +306,114 @@ function normalizeGeminiError(err: unknown): Error {
   return new Error(`שגיאה ביצירת התוכן: ${msg}`);
 }
 
+const FALLBACK_FREE_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+];
+
+function extractInteractionText(interaction: unknown): string {
+  const obj = interaction as {
+    output_text?: string;
+    steps?: Array<{
+      type?: string;
+      content?: Array<{ type?: string; text?: string }>;
+    }>;
+  };
+  if (typeof obj?.output_text === 'string' && obj.output_text.trim()) {
+    return obj.output_text;
+  }
+  if (Array.isArray(obj?.steps)) {
+    const texts: string[] = [];
+    for (const step of obj.steps) {
+      if (step.type === 'model_output' && Array.isArray(step.content)) {
+        for (const c of step.content) {
+          if (c.type === 'text' && typeof c.text === 'string') {
+            texts.push(c.text);
+          }
+        }
+      }
+    }
+    if (texts.length > 0) return texts.join('\n');
+  }
+  return '';
+}
+
+async function runGeminiCall(params: {
+  apiKey: string;
+  model: string;
+  systemInstruction?: string;
+  input: unknown;
+  expectJson: boolean;
+}): Promise<string> {
+  const ai = new GoogleGenAI({ apiKey: params.apiKey.trim() });
+  const modelsToTry = Array.from(
+    new Set([params.model, ...FALLBACK_FREE_MODELS]),
+  );
+
+  let lastErr: unknown;
+
+  for (const currentModel of modelsToTry) {
+    try {
+      const baseReq: Record<string, unknown> = {
+        model: currentModel,
+        input: params.input,
+        store: false,
+      };
+      if (params.systemInstruction) {
+        baseReq.system_instruction = params.systemInstruction;
+      }
+      if (params.expectJson) {
+        // Use application/json WITHOUT an empty schema object (empty schema causes 400 or {})
+        baseReq.response_format = {
+          type: 'text',
+          mime_type: 'application/json',
+        };
+      }
+
+      const interaction = await ai.interactions.create(baseReq as never);
+      const txt = extractInteractionText(interaction);
+      if (txt.trim()) return txt;
+    } catch (err) {
+      lastErr = err;
+      const msg = err instanceof Error ? err.message : String(err);
+
+      // If API key is invalid or rate-limited, stop immediately and report clearly
+      if (/API_KEY_INVALID|API key not valid|401|403/i.test(msg)) {
+        throw err;
+      }
+
+      // If response_format caused a 400 INVALID_ARGUMENT, retry once without response_format
+      if (params.expectJson && /400|INVALID_ARGUMENT|response_format|schema/i.test(msg)) {
+        try {
+          const retryReq: Record<string, unknown> = {
+            model: currentModel,
+            input: params.input,
+            store: false,
+          };
+          if (params.systemInstruction) {
+            retryReq.system_instruction = params.systemInstruction;
+          }
+          const retryRes = await ai.interactions.create(retryReq as never);
+          const retryTxt = extractInteractionText(retryRes);
+          if (retryTxt.trim()) return retryTxt;
+        } catch (retryErr) {
+          lastErr = retryErr;
+        }
+      }
+
+      // If model not found (404) or unsupported, continue to next fallback model
+      if (/404|NOT_FOUND|not found|not supported/i.test(msg)) {
+        continue;
+      }
+
+      throw err;
+    }
+  }
+
+  throw lastErr ?? new Error('לא התקבלה תשובה מה-AI. נסה שוב.');
+}
+
 export async function testGeminiConnection(
   apiKey: string,
   model: string,
@@ -314,13 +422,13 @@ export async function testGeminiConnection(
     throw new Error('יש להזין מפתח Gemini API תחילה.');
   }
   try {
-    const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
-    const interaction = await ai.interactions.create({
+    const text = await runGeminiCall({
+      apiKey,
       model,
       input: 'השב במילה אחת בעברית: תקין',
-      store: false,
+      expectJson: false,
     });
-    return interaction.output_text?.trim() || 'החיבור תקין!';
+    return text.trim() || 'החיבור תקין!';
   } catch (err) {
     throw normalizeGeminiError(err);
   }
@@ -337,7 +445,6 @@ export async function generateMaterialWithGemini(
     );
   }
 
-  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
   const schemaText = getSchemaHintForType(req);
 
   const promptText = [
@@ -348,7 +455,7 @@ export async function generateMaterialWithGemini(
     `- מקצוע: ${req.customSubjectLabel || req.subject}`,
     `- נושא מרכזי: ${req.topic}`,
     req.sourceText ? `\nחומר מקור להסתמכות מדויקת:\n${req.sourceText.slice(0, 28000)}` : '',
-    `\nהחזר JSON מדויק במבנה הבא:\n${schemaText}`,
+    `\nהחזר אך ורק JSON תקין (ללא טקסט לפניו או אחריו) במבנה הבא:\n${schemaText}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -376,23 +483,490 @@ export async function generateMaterialWithGemini(
   }
 
   try {
-    const interaction = await ai.interactions.create({
+    const raw = await runGeminiCall({
+      apiKey,
       model,
-      system_instruction: buildSystemInstruction(req),
-      input: inputBlocks.length === 1 ? promptText : (inputBlocks as never),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: { type: 'object' },
-      },
-      store: false,
+      systemInstruction: buildSystemInstruction(req),
+      input: inputBlocks.length === 1 ? promptText : inputBlocks,
+      expectJson: true,
     });
 
-    const raw = interaction.output_text || '';
     const parsed = parseJsonFromResponse(raw);
     return buildDocumentFromParsed(req, parsed);
   } catch (err) {
     throw normalizeGeminiError(err);
+  }
+}
+
+function asStringArray(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  return val.map((v) => String(v ?? '').trim()).filter(Boolean);
+}
+
+function normalizeMcOptions(raw: unknown): [string, string, string, string] {
+  const arr = asStringArray(raw);
+  while (arr.length < 4) {
+    arr.push(`אפשרות ${arr.length + 1}`);
+  }
+  return [arr[0], arr[1], arr[2], arr[3]];
+}
+
+function normalizeMcQuestions(raw: unknown) {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item, idx) => {
+    const q = (item && typeof item === 'object' ? item : {}) as Record<
+      string,
+      unknown
+    >;
+    const ci = Number(q.correctIndex ?? 0);
+    const safeCi = (ci >= 0 && ci <= 3 ? ci : 0) as 0 | 1 | 2 | 3;
+    return {
+      id: String(q.id || `q-${idx + 1}`),
+      question: String(q.question || `שאלה ${idx + 1}`),
+      options: normalizeMcOptions(q.options),
+      correctIndex: safeCi,
+      explanation: q.explanation ? String(q.explanation) : undefined,
+      sourceRef: q.sourceRef ? String(q.sourceRef) : undefined,
+    };
+  });
+}
+
+function normalizeOpenQuestions(raw: unknown) {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item, idx) => {
+    const q = (item && typeof item === 'object' ? item : {}) as Record<
+      string,
+      unknown
+    >;
+    return {
+      id: String(q.id || `oq-${idx + 1}`),
+      question: String(q.question || `שאלה ${idx + 1}`),
+      sampleAnswer: String(q.sampleAnswer || ''),
+      lines: typeof q.lines === 'number' && q.lines > 0 ? q.lines : 2,
+      sourceRef: q.sourceRef ? String(q.sourceRef) : undefined,
+    };
+  });
+}
+
+function normalizeWorksheetPayload(parsed: Record<string, unknown>) {
+  const rawSections = Array.isArray(parsed.sections) ? parsed.sections : [];
+  const sections = rawSections.map((rawSec, idx) => {
+    const s = (rawSec && typeof rawSec === 'object' ? rawSec : {}) as Record<
+      string,
+      unknown
+    >;
+    const kind = String(s.kind || 'open_questions');
+    const id = String(s.id || `sec-${idx + 1}`);
+    const title = String(s.title || `חלק ${idx + 1}`);
+
+    if (kind === 'word_bank_cloze') {
+      return {
+        id,
+        kind: 'word_bank_cloze' as const,
+        title,
+        wordBank: asStringArray(s.wordBank),
+        paragraphs: asStringArray(s.paragraphs),
+        answers: asStringArray(s.answers),
+      };
+    }
+    if (kind === 'multiple_choice') {
+      return {
+        id,
+        kind: 'multiple_choice' as const,
+        title,
+        questions: normalizeMcQuestions(s.questions),
+      };
+    }
+    if (kind === 'true_false') {
+      const items = Array.isArray(s.items)
+        ? s.items.map((it, ii) => {
+            const o = (it && typeof it === 'object' ? it : {}) as Record<
+              string,
+              unknown
+            >;
+            return {
+              id: String(o.id || `tf-${ii + 1}`),
+              statement: String(o.statement || ''),
+              isTrue: Boolean(o.isTrue),
+              correction: o.correction ? String(o.correction) : undefined,
+            };
+          })
+        : [];
+      return { id, kind: 'true_false' as const, title, items };
+    }
+    if (kind === 'matching') {
+      const pairs = Array.isArray(s.pairs)
+        ? s.pairs.map((p, pi) => {
+            const o = (p && typeof p === 'object' ? p : {}) as Record<
+              string,
+              unknown
+            >;
+            return {
+              id: String(o.id || `pair-${pi + 1}`),
+              rightItem: String(o.rightItem || ''),
+              leftItem: String(o.leftItem || ''),
+            };
+          })
+        : [];
+      return { id, kind: 'matching' as const, title, pairs };
+    }
+    if (kind === 'embedded_wordsearch') {
+      return {
+        id,
+        kind: 'embedded_wordsearch' as const,
+        title,
+        words: asStringArray(s.words),
+        size: Number(s.size) || 10,
+        allowDiagonals: Boolean(s.allowDiagonals),
+      };
+    }
+    if (kind === 'challenge_box') {
+      return {
+        id,
+        kind: 'challenge_box' as const,
+        title,
+        prompt: String(s.prompt || ''),
+        sampleAnswer: String(s.sampleAnswer || ''),
+      };
+    }
+    return {
+      id,
+      kind: 'open_questions' as const,
+      title,
+      questions: normalizeOpenQuestions(s.questions),
+    };
+  });
+
+  return {
+    type: 'worksheet' as const,
+    instructions: String(parsed.instructions || 'קראו היטב וענו על השאלות:'),
+    sourceNote: parsed.sourceNote ? String(parsed.sourceNote) : undefined,
+    sections,
+  };
+}
+
+export function normalizePayload(
+  req: GenerationRequest,
+  parsed: Record<string, unknown>,
+): MaterialPayload {
+  switch (req.materialType) {
+    case 'worksheet':
+      return normalizeWorksheetPayload(parsed);
+
+    case 'daf_kesher_bundle': {
+      const rawQs = Array.isArray(parsed.questionsWithAnswers)
+        ? parsed.questionsWithAnswers.map((item) => {
+            const o = (item && typeof item === 'object' ? item : {}) as Record<
+              string,
+              unknown
+            >;
+            const dist = asStringArray(o.distractors);
+            while (dist.length < 3) dist.push(`אפשרות אחרת ${dist.length + 1}`);
+            return {
+              question: String(o.question || ''),
+              answer: String(o.answer || ''),
+              distractors: [dist[0], dist[1], dist[2]] as [
+                string,
+                string,
+                string,
+              ],
+            };
+          })
+        : [];
+      const targetMode =
+        req.context === 'class_b' ? 'grade_b_10_mc' : 'grade_d_6mc_4open';
+      const mivdak = buildMatchingMivdak(rawQs, targetMode, Date.now() % 9999);
+      const topicHeadings = Array.isArray(parsed.topicHeadings)
+        ? parsed.topicHeadings.map((sec) => {
+            const s = (sec && typeof sec === 'object' ? sec : {}) as Record<
+              string,
+              unknown
+            >;
+            return {
+              heading: String(s.heading || ''),
+              bullets: asStringArray(s.bullets),
+            };
+          })
+        : [];
+      return {
+        type: 'daf_kesher_bundle',
+        parashaName: String(parsed.parashaName || req.topic),
+        gradeTarget: req.context === 'class_b' ? 'class_b' : 'class_d',
+        studyRangeText: String(parsed.studyRangeText || ''),
+        summaryTitle: String(parsed.summaryTitle || 'סיכום הלימוד השבועי'),
+        openingNote: String(parsed.openingNote || ''),
+        topicHeadings,
+        questionsWithAnswers: rawQs,
+        isNaviExam: Boolean(parsed.isNaviExam),
+        naviExamNote: parsed.naviExamNote
+          ? String(parsed.naviExamNote)
+          : undefined,
+        mivdakTitle: String(parsed.mivdakTitle || `מבדק ${req.topic}`),
+        mivdakSubtitle: String(
+          parsed.mivdakSubtitle || 'הקיפו את התשובה הנכונה ביותר',
+        ),
+        mivdakMcQuestions: mivdak.mcQuestions,
+        mivdakOpenQuestions: mivdak.openQuestions,
+        whatsappParentMessage: String(
+          parsed.whatsappParentMessage ||
+            `שבוע טוב הורים יקרים! מצורף דף הקשר השבועי (${req.topic}). בהצלחה רבה במבדק!`,
+        ),
+      } satisfies DafKesherBundleData;
+    }
+
+    case 'summary':
+      return {
+        type: 'summary',
+        intro: String(parsed.intro || ''),
+        sections: Array.isArray(parsed.sections)
+          ? parsed.sections.map((sec) => {
+              const s = (sec && typeof sec === 'object' ? sec : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                heading: String(s.heading || ''),
+                bullets: asStringArray(s.bullets),
+              };
+            })
+          : [],
+        keyTerms: Array.isArray(parsed.keyTerms)
+          ? parsed.keyTerms.map((t) => {
+              const o = (t && typeof t === 'object' ? t : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                term: String(o.term || ''),
+                definition: String(o.definition || ''),
+              };
+            })
+          : [],
+        reviewQuestions: Array.isArray(parsed.reviewQuestions)
+          ? parsed.reviewQuestions.map((rq) => {
+              const o = (rq && typeof rq === 'object' ? rq : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                question: String(o.question || ''),
+                answer: String(o.answer || ''),
+              };
+            })
+          : [],
+      };
+
+    case 'wordsearch':
+      return {
+        type: 'wordsearch',
+        instructions: String(
+          parsed.instructions || 'מצאו את המילים בטבלה:',
+        ),
+        words: asStringArray(parsed.words),
+        gridSize: Number(parsed.gridSize) || (req.context === 'class_b' ? 10 : 12),
+        allowDiagonals: Boolean(parsed.allowDiagonals),
+        allowBackwards: Boolean(parsed.allowBackwards),
+        bonusQuestion: parsed.bonusQuestion
+          ? String(parsed.bonusQuestion)
+          : undefined,
+        bonusAnswer: parsed.bonusAnswer ? String(parsed.bonusAnswer) : undefined,
+      };
+
+    case 'crossword':
+      return {
+        type: 'crossword',
+        instructions: String(
+          parsed.instructions || 'פתרו את התשבץ לפי ההגדרות:',
+        ),
+        entries: Array.isArray(parsed.entries)
+          ? parsed.entries.map((en) => {
+              const o = (en && typeof en === 'object' ? en : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                word: String(o.word || ''),
+                clue: String(o.clue || ''),
+              };
+            })
+          : [],
+      };
+
+    case 'quiz':
+      return {
+        type: 'quiz',
+        instructions: String(
+          parsed.instructions || 'בחרו את התשובה הנכונה:',
+        ),
+        questions: normalizeMcQuestions(parsed.questions),
+        bonusTieBreaker:
+          parsed.bonusTieBreaker && typeof parsed.bonusTieBreaker === 'object'
+            ? {
+                question: String(
+                  (parsed.bonusTieBreaker as Record<string, unknown>).question ||
+                    '',
+                ),
+                answer: String(
+                  (parsed.bonusTieBreaker as Record<string, unknown>).answer ||
+                    '',
+                ),
+              }
+            : undefined,
+      };
+
+    case 'escape_room_digital':
+    case 'escape_room_print':
+      return {
+        type: req.materialType,
+        missionTitle: String(parsed.missionTitle || req.topic),
+        backstory: String(parsed.backstory || ''),
+        finalVaultCode: String(parsed.finalVaultCode || '1234'),
+        victoryMessage: String(
+          parsed.victoryMessage || 'כל הכבוד! פיצחתם את כל התחנות בהצלחה!',
+        ),
+        teacherSetupNotes: String(parsed.teacherSetupNotes || ''),
+        stations: Array.isArray(parsed.stations)
+          ? parsed.stations.map((st, idx) => {
+              const o = (st && typeof st === 'object' ? st : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                id: String(o.id || `st-${idx + 1}`),
+                roomNumber: Number(o.roomNumber) || idx + 1,
+                title: String(o.title || `תחנה ${idx + 1}`),
+                storyIntro: String(o.storyIntro || ''),
+                puzzleType:
+                  o.puzzleType === 'multiple_choice' ||
+                  o.puzzleType === 'order' ||
+                  o.puzzleType === 'riddle'
+                    ? o.puzzleType
+                    : 'code',
+                question: String(o.question || ''),
+                options: Array.isArray(o.options)
+                  ? asStringArray(o.options)
+                  : undefined,
+                correctAnswer: String(o.correctAnswer || ''),
+                codeDigitOrWord: String(o.codeDigitOrWord || String(idx + 1)),
+                hint1: String(o.hint1 || 'קראו שוב בעיון.'),
+                hint2: String(o.hint2 || 'בדקו את הפרט המרכזי בשאלה.'),
+                explanation: String(o.explanation || ''),
+              };
+            })
+          : [],
+      };
+
+    case 'games_cards':
+      return {
+        type: 'games_cards',
+        gameSubType:
+          (parsed.gameSubType as 'bingo' | 'memory' | 'domino' | 'who_am_i') ||
+          req.gameSubType ||
+          'bingo',
+        instructions: String(parsed.instructions || 'הוראות המשחק:'),
+        bingoBoardsCount: Number(parsed.bingoBoardsCount) || 4,
+        bingoTerms: Array.isArray(parsed.bingoTerms)
+          ? parsed.bingoTerms.map((t) => {
+              const o = (t && typeof t === 'object' ? t : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                term: String(o.term || ''),
+                clue: String(o.clue || ''),
+              };
+            })
+          : undefined,
+        memoryPairs: Array.isArray(parsed.memoryPairs)
+          ? parsed.memoryPairs.map((p, idx) => {
+              const o = (p && typeof p === 'object' ? p : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                id: String(o.id || `mp-${idx + 1}`),
+                cardA: String(o.cardA || ''),
+                cardB: String(o.cardB || ''),
+              };
+            })
+          : undefined,
+        dominoTiles: Array.isArray(parsed.dominoTiles)
+          ? parsed.dominoTiles.map((d) => {
+              const o = (d && typeof d === 'object' ? d : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                leftClue: String(o.leftClue || ''),
+                rightAnswer: String(o.rightAnswer || ''),
+              };
+            })
+          : undefined,
+        whoAmICards: Array.isArray(parsed.whoAmICards)
+          ? parsed.whoAmICards.map((w) => {
+              const o = (w && typeof w === 'object' ? w : {}) as Record<
+                string,
+                unknown
+              >;
+              const clues = asStringArray(o.clues);
+              while (clues.length < 3) clues.push('');
+              return {
+                clues: [clues[0], clues[1], clues[2]] as [
+                  string,
+                  string,
+                  string,
+                ],
+                answer: String(o.answer || ''),
+              };
+            })
+          : undefined,
+      };
+
+    case 'lesson_plan':
+      return {
+        type: 'lesson_plan',
+        durationMinutes:
+          Number(parsed.durationMinutes) || req.durationMinutes || 45,
+        objectives: asStringArray(parsed.objectives),
+        materialsNeeded: asStringArray(parsed.materialsNeeded),
+        openingHook: String(parsed.openingHook || ''),
+        steps: Array.isArray(parsed.steps)
+          ? parsed.steps.map((st, idx) => {
+              const o = (st && typeof st === 'object' ? st : {}) as Record<
+                string,
+                unknown
+              >;
+              return {
+                phase: String(o.phase || `שלב ${idx + 1}`),
+                minutes: Number(o.minutes) || 10,
+                teacherAction: String(o.teacherAction || ''),
+                studentActivity: String(o.studentActivity || ''),
+              };
+            })
+          : [],
+        summaryActivity: String(parsed.summaryActivity || ''),
+        backupQuickActivity: String(parsed.backupQuickActivity || ''),
+        attachedWorksheet:
+          parsed.attachedWorksheet &&
+          typeof parsed.attachedWorksheet === 'object'
+            ? normalizeWorksheetPayload(
+                parsed.attachedWorksheet as Record<string, unknown>,
+              )
+            : undefined,
+      };
+
+    case 'life_skills':
+      return {
+        type: 'life_skills',
+        situationTitle: String(parsed.situationTitle || req.topic),
+        shortStoryOrScenario: String(parsed.shortStoryOrScenario || ''),
+        valuesHighlights: asStringArray(parsed.valuesHighlights),
+        guidedQuestions: normalizeOpenQuestions(parsed.guidedQuestions),
+        practicalCommitment: String(parsed.practicalCommitment || ''),
+        parentOrChavrutaNote: parsed.parentOrChavrutaNote
+          ? String(parsed.parentOrChavrutaNote)
+          : undefined,
+      };
   }
 }
 
@@ -410,45 +984,9 @@ function buildDocumentFromParsed(
       ? parsed.subtitle.trim()
       : `תלמוד תורה "אורות רש"י" • ${req.gradeLabel} ${req.gender === 'boys' ? 'בנים' : 'בנות'}`;
 
-  let payload: MaterialPayload;
-
-  if (req.materialType === 'daf_kesher_bundle') {
-    const rawQs = Array.isArray(parsed.questionsWithAnswers)
-      ? (parsed.questionsWithAnswers as DafKesherBundleData['questionsWithAnswers'])
-      : [];
-    const targetMode =
-      req.context === 'class_b' ? 'grade_b_10_mc' : 'grade_d_6mc_4open';
-    const mivdak = buildMatchingMivdak(rawQs, targetMode, Date.now() % 9999);
-    payload = {
-      type: 'daf_kesher_bundle',
-      parashaName: String(parsed.parashaName || req.topic),
-      gradeTarget: req.context === 'class_b' ? 'class_b' : 'class_d',
-      studyRangeText: String(parsed.studyRangeText || ''),
-      summaryTitle: String(parsed.summaryTitle || 'סיכום הלימוד השבועי'),
-      openingNote: String(parsed.openingNote || ''),
-      topicHeadings: Array.isArray(parsed.topicHeadings)
-        ? (parsed.topicHeadings as DafKesherBundleData['topicHeadings'])
-        : [],
-      questionsWithAnswers: rawQs,
-      mivdakTitle: String(parsed.mivdakTitle || `מבדק ${req.topic}`),
-      mivdakSubtitle: String(
-        parsed.mivdakSubtitle || 'הקיפו את התשובה הנכונה ביותר',
-      ),
-      mivdakMcQuestions: mivdak.mcQuestions,
-      mivdakOpenQuestions: mivdak.openQuestions,
-      whatsappParentMessage: String(
-        parsed.whatsappParentMessage ||
-          `שבוע טוב הורים יקרים! מצורף דף הקשר השבועי (${req.topic}). בהצלחה רבה במבדק!`,
-      ),
-    };
-  } else {
-    payload = {
-      ...parsed,
-      type: req.materialType,
-    } as unknown as MaterialPayload;
-  }
-
+  const payload = normalizePayload(req, parsed);
   const fallback = createDemoMaterial(req.materialType);
+
   const rawDoc: MaterialDocument = {
     id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     title,
@@ -488,11 +1026,9 @@ export async function generateSubstituteIdeasWithGemini(
   model: string,
 ): Promise<SubstituteIdea[]> {
   if (!apiKey.trim()) {
-    // Return instant curated ideas even without API key
     return getOfflineSubstituteIdeas(gradeLabel, gender, optionalTopic);
   }
 
-  const ai = new GoogleGenAI({ apiKey: apiKey.trim() });
   const genderStr = gender === 'boys' ? 'בנים' : 'בנות';
   const prompt = [
     `הצע 5 רעיונות יצירתיים, מרתקים ומותאמים לשיעור מילוי מקום עבור ${gradeLabel} (${genderStr}) למשך ${durationMinutes} דקות.`,
@@ -500,23 +1036,22 @@ export async function generateSubstituteIdeasWithGemini(
       ? `התמקד או שלב את הנושא שביקש המורה: "${optionalTopic.trim()}".`
       : 'גוון בין תחומי דעת שונים שמתאימים למילוי מקום מוצלח (שפה/חידות, מדעים וטבע, ידיעת הארץ/היסטוריה, חשיבה ולוגיקה, ערכים ודרך ארץ, אמנות/יצירה).',
     'הקפד על כללי שומר גניזה (ללא פסוקים שלמים, רק ה\' או אלקים) ולשון המתאימה למגדר הנבחר בלבד.',
-    'החזר מערך JSON של אובייקטים במבנה: [{"id":"...","title":"...","subjectLabel":"...","hook":"פתיחה מושכת ל-3 דקות","activitySummary":"מה עושים בכיתה","recommendedOutput":"lesson_plan או worksheet או quiz או escape_room_print"}].',
+    'החזר אך ורק מערך JSON תקין במבנה: [{"id":"...","title":"...","subjectLabel":"...","hook":"פתיחה מושכת ל-3 דקות","activitySummary":"מה עושים בכיתה","recommendedOutput":"lesson_plan או worksheet או quiz או escape_room_print"}].',
   ].join('\n');
 
   try {
-    const interaction = await ai.interactions.create({
+    const raw = await runGeminiCall({
+      apiKey,
       model,
       input: prompt,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: { type: 'array' },
-      },
-      store: false,
+      expectJson: true,
     });
-    const arr = parseJsonArrayFromResponse(interaction.output_text || '[]');
+    const arr = parseJsonArrayFromResponse(raw || '[]');
     return arr.map((item, idx) => {
-      const obj = item as Record<string, unknown>;
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<
+        string,
+        unknown
+      >;
       return {
         id: String(obj.id || `sub-idea-${idx + 1}`),
         title: String(obj.title || 'רעיון לשיעור'),
