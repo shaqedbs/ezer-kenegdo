@@ -14,8 +14,11 @@ import { formatHebrewDate } from '../core/hebrewDate';
 import { sanitizeMaterialForGenizah } from '../core/genizahGuard';
 import { buildMatchingMivdak } from '../core/matchingQuiz';
 import { createDemoMaterial } from '../core/defaults';
+import { getDefaultTargetPages } from '../core/a4Fit';
 
 function buildSystemInstruction(req: GenerationRequest): string {
+  const targetPages = req.targetPages ?? getDefaultTargetPages(req.materialType);
+
   const genderRule =
     req.gender === 'boys'
       ? 'ניסוח מיועד לבנים בלבד (פנייה בלשון זכר או רבים זכר בלבד: "קרא", "כתבו", "הקיפו", "השלימו", "תלמיד"). אסור בהחלט להשתמש בלוכסנים או לשון מעורבת (לעולם לא "תלמיד/ה" או "כתוב/כתבי").'
@@ -39,6 +42,17 @@ function buildSystemInstruction(req: GenerationRequest): string {
         ? 'רמת אתגר והעשרה: שאלות חשיבה גבוהה, השוואה והסקה (בנוסף להבנת הנקרא).'
         : 'רמת קושי רגילה ומאוזנת לכיתה.';
 
+  const pageBudgetRule =
+    req.materialType === 'daf_kesher_bundle'
+      ? 'התאמה קפדנית ל-A4: כל חלק בחבילה חייב להיכנס בעמוד A4 אחד בדיוק ללא גלישה — עמוד 1: דף קשר להורים (3 כותרות קצרות + 10 שאלות ותשובות קצרות + תיבת חתימה); עמוד 2: המבדק ב-2 טורים (10 שאלות תמציתיות).'
+      : req.materialType === 'lesson_plan'
+        ? 'התאמה קפדנית ל-A4: מערך השיעור למורה חייב להיכנס בעמוד A4 אחד תמציתי, ודף הפעילות המצורף לתלמיד (attachedWorksheet) חייב להיכנס בעמוד A4 אחד בלבד (עד 2 חלקים קצרים: 3 שאלות רב-ברירה + 2 שאלות פתוחות קצרות).'
+        : targetPages === 1
+          ? 'התאמה קפדנית לעמוד A4 אחד בלבד (ללא גלישה לעמוד 2!): תכנן את האורך כך שהתוצר כולו ייכנס בנוחות וברווחיות בדף A4 אחד. בדף עבודה: 2–3 חלקים קצרים (לדוגמה: תרמילון של 4–5 משפטים קצרים + 3 שאלות רב-ברירה + 2 שאלות פתוחות קצרות עם 1–2 שורות לכל שאלה). בסיכום: פתיחה של 2 שורות, 2–3 כותרות עם 2–3 נקודות קצרות, 3–4 מושגים ו-3–4 שאלות חזרה קצרות. בחידון: 6–8 שאלות תמציתיות. בתפזורת/תשבץ: 8–10 מילים והגדרות קצרות. בכישורי חיים: סיפור של 4–6 שורות + 3 שאלות ממוקדות.'
+          : targetPages === 2
+            ? 'אורך מבוקש: 2 עמודי A4 מלאים ומאוזנים (המורה ביקש במפורש תוצר מורחב של שני עמודים).'
+            : 'התאם כל כרטיס/תחנה/לוח בצורה נקייה ומסודרת להדפסת A4 ללא חיתוכים מיותרים.';
+
   return [
     'אתה עוזר הוראה פדגוגי אישי של הרב שקד בן סימון בתלמוד תורה ממ"ד "אורות רש"י" נתניה.',
     'כללי ברזל מחייבים — אין לחרוג מהם אף פעם:',
@@ -48,7 +62,8 @@ function buildSystemInstruction(req: GenerationRequest): string {
     `4. ניקוד: ${nikudRule}`,
     `5. רמה ושפה: ${simpleHebrewRule} ${levelRule}`,
     '6. מסיחים בשאלות רב-ברירה: צור תמיד 4 אפשרויות באורך ובמבנה דומים מאוד כך שהתשובה הנכונה לא תבלוט לעין. שלב לעיתים מסיחים חכמים כגון "תשובות א\' וב\' נכונות" (כתשובה נכונה או כמסיח).',
-    '7. החזר אך ורק JSON תקין התואם את הסכמה המבוקשת, בעברית.',
+    `7. ${pageBudgetRule}`,
+    '8. החזר אך ורק JSON תקין התואם את הסכמה המבוקשת, בעברית.',
   ].join('\n');
 }
 
@@ -987,6 +1002,14 @@ function buildDocumentFromParsed(
   const payload = normalizePayload(req, parsed);
   const fallback = createDemoMaterial(req.materialType);
 
+  const resolvedTargetPages =
+    req.targetPages ?? getDefaultTargetPages(req.materialType);
+  const autoTwoColumns =
+    req.materialType === 'daf_kesher_bundle' ||
+    (payload.type === 'quiz' &&
+      resolvedTargetPages === 1 &&
+      payload.questions.length >= 6);
+
   const rawDoc: MaterialDocument = {
     id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     title,
@@ -1006,7 +1029,8 @@ function buildDocumentFromParsed(
       ...fallback.printOptions,
       showChavruta: Boolean(req.showChavruta),
       simpleHebrew: Boolean(req.simpleHebrew),
-      twoColumns: req.materialType === 'daf_kesher_bundle',
+      twoColumns: autoTwoColumns,
+      targetPages: resolvedTargetPages,
       borderStyle:
         req.materialType === 'daf_kesher_bundle' ? 'classic_trees' : 'clean',
     },

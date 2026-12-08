@@ -37,6 +37,8 @@ export type GameSubType = 'bingo' | 'memory' | 'domino' | 'who_am_i';
 
 export type BorderStyle = 'clean' | 'classic_trees' | 'none';
 
+export type TargetPagesMode = 1 | 2 | 'auto';
+
 export interface PrintOptions {
   colorMode: 'color' | 'bw';
   fontSizePt: number;
@@ -46,6 +48,7 @@ export interface PrintOptions {
   twoColumns: boolean;
   includeAnswerKey: boolean;
   simpleHebrew: boolean;
+  targetPages?: TargetPagesMode;
 }
 
 export interface MultipleChoiceQuestion {
@@ -399,6 +402,7 @@ export interface GenerationRequest {
   questionCount?: number;
   durationMinutes?: number;
   generateAllThreeLevels?: boolean;
+  targetPages?: TargetPagesMode;
 }
 
 export interface SubstituteIdea {

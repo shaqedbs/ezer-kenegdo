@@ -1,5 +1,6 @@
 import type { AppSettings, MaterialDocument } from '../types/material';
 import { formatHebrewDate } from './hebrewDate';
+import { getDefaultTargetPages } from './a4Fit';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   teacherName: 'הרב שקד בן סימון',
@@ -168,6 +169,7 @@ export function createDemoMaterial(
       twoColumns: false,
       includeAnswerKey: true,
       simpleHebrew: false,
+      targetPages: getDefaultTargetPages(type),
     },
     genizahAudit: {
       clean: true,

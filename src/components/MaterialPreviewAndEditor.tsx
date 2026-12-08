@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -22,9 +22,11 @@ import type {
   DafKesherBundleData,
   MaterialDocument,
   MaterialType,
+  TargetPagesMode,
   WordSearchData,
 } from '../types/material';
 import { sanitizeMaterialForGenizah } from '../core/genizahGuard';
+import { resolveTargetPages } from '../core/a4Fit';
 import { exportMaterialToDocx } from '../exporters/docxExporter';
 import { exportStandaloneInteractiveHtml } from '../exporters/standaloneHtmlExporter';
 import {
@@ -39,7 +41,7 @@ import {
 } from '../services/gmailService';
 import { convertMaterialToType } from '../services/geminiService';
 import { AppDialog } from './AppDialog';
-import { WorksheetPaper } from './WorksheetPaper';
+import { WorksheetPaper, type A4FitStatus } from './WorksheetPaper';
 
 interface MaterialPreviewAndEditorProps {
   doc: MaterialDocument;
@@ -88,6 +90,19 @@ export const MaterialPreviewAndEditor: React.FC<
   const [bundleSubView, setBundleSubView] = useState<
     'both' | 'daf_kesher' | 'mivdak'
   >('both');
+  const [fitStatus, setFitStatus] = useState<A4FitStatus | null>(null);
+  const handleFitStatusChange = useCallback((st: A4FitStatus) => {
+    setFitStatus((prev) =>
+      prev &&
+      prev.targetPages === st.targetPages &&
+      prev.fitLevel === st.fitLevel &&
+      prev.fits === st.fits &&
+      prev.effectiveFontPt === st.effectiveFontPt
+        ? prev
+        : st,
+    );
+  }, []);
+  const currentTargetPages = resolveTargetPages(doc);
 
   // Dialogs
   const [auditOpen, setAuditOpen] = useState(false);
@@ -442,6 +457,32 @@ export const MaterialPreviewAndEditor: React.FC<
               </span>
             </button>
 
+            {fitStatus && fitStatus.targetPages !== 'auto' ? (
+              <span
+                className={`pill-badge ${fitStatus.fits ? 'pill-ok' : 'pill-warn'}`}
+                title={
+                  fitStatus.fits
+                    ? `התוכן מותאם להדפסה על ${fitStatus.targetPages === 1 ? 'עמוד A4 אחד' : '2 עמודי A4'} ללא גלישה`
+                    : 'התוכן ארוך מדי לעמוד אחד — מומלץ לעבור ל-2 טורים או ל-2 עמודים'
+                }
+              >
+                {fitStatus.fits ? (
+                  <CheckCircle2 size={14} />
+                ) : (
+                  <AlertTriangle size={14} />
+                )}
+                <span>
+                  {fitStatus.fits
+                    ? fitStatus.fitLevel > 0
+                      ? `הותאם אוטומטית ל־${fitStatus.targetPages === 1 ? 'עמוד A4 אחד' : '2 עמודי A4'} ✓`
+                      : fitStatus.targetPages === 1
+                        ? 'מותאם לעמוד A4 אחד ✓'
+                        : 'מותאם ל־2 עמודי A4 ✓'
+                    : 'עמוס מדי לעמוד אחד — מומלץ 2 טורים או 2 עמודים'}
+                </span>
+              </span>
+            ) : null}
+
             <button
               type="button"
               className={`btn btn-sm ${viewMode === 'preview' ? 'btn-primary' : ''}`}
@@ -633,6 +674,25 @@ export const MaterialPreviewAndEditor: React.FC<
               <option value={13}>13pt</option>
               <option value={14}>14pt (מוגדל)</option>
               <option value={16}>16pt (פרטני גדול)</option>
+            </select>
+          </label>
+
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <span>עמודים (A4):</span>
+            <select
+              className="select"
+              style={{ minHeight: 36, width: 'auto', padding: '4px 10px' }}
+              value={String(currentTargetPages)}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const next: TargetPagesMode =
+                  raw === '1' ? 1 : raw === '2' ? 2 : 'auto';
+                updatePrintOpt('targetPages', next);
+              }}
+            >
+              <option value="1">עמוד A4 אחד (ללא גלישה)</option>
+              <option value="2">2 עמודי A4</option>
+              <option value="auto">אוטומטי (מרובה עמודים)</option>
             </select>
           </label>
 
@@ -850,6 +910,7 @@ export const MaterialPreviewAndEditor: React.FC<
           showAnswerKeyPage={showAnswerKey}
           highlightPuzzleAnswers={highlightAnswers}
           bundleSubView={bundleSubView}
+          onFitStatusChange={handleFitStatusChange}
         />
       </div>
 

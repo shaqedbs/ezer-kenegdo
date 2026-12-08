@@ -767,6 +767,199 @@ a {
   font-weight: 700;
 }
 
+/* Automatic A4 Fit Density Levels (applied cleanly for both screen preview & print) */
+.print-sheet[data-fit-level='1'] {
+  line-height: 1.36;
+  padding: 11mm 13mm;
+}
+.print-sheet[data-fit-level='1'] .sheet-header-row {
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+}
+.print-sheet[data-fit-level='1'] .sheet-header-logo img {
+  height: 46px;
+}
+.print-sheet[data-fit-level='1'] .sheet-title {
+  margin: 4px 0 2px;
+  font-size: 1.42em;
+}
+.print-sheet[data-fit-level='1'] .sheet-subtitle {
+  margin: 0 0 8px;
+}
+.print-sheet[data-fit-level='1'] .sheet-instructions {
+  padding: 6px 10px;
+  margin-bottom: 9px;
+}
+.print-sheet[data-fit-level='1'] .q-block {
+  margin-bottom: 8px;
+}
+.print-sheet[data-fit-level='1'] .open-answer-line {
+  height: 21px;
+  margin-top: 2px;
+}
+.print-sheet[data-fit-level='1'] .word-bank-box {
+  padding: 6px 10px;
+  margin-bottom: 8px;
+}
+.print-sheet[data-fit-level='1'] .ws-table td,
+.print-sheet[data-fit-level='1'] .cw-table td {
+  width: 26px;
+  height: 26px;
+}
+.print-sheet[data-fit-level='1'] .parents-sign-box {
+  margin-top: 10px;
+  padding: 7px 10px;
+}
+
+.print-sheet[data-fit-level='2'] {
+  line-height: 1.28;
+  padding: 9mm 12mm;
+}
+.print-sheet[data-fit-level='2'] .sheet-header-row {
+  padding-bottom: 5px;
+  margin-bottom: 6px;
+}
+.print-sheet[data-fit-level='2'] .sheet-header-logo img {
+  height: 42px;
+}
+.print-sheet[data-fit-level='2'] .sheet-title {
+  margin: 3px 0 2px;
+  font-size: 1.32em;
+}
+.print-sheet[data-fit-level='2'] .sheet-subtitle {
+  margin: 0 0 6px;
+}
+.print-sheet[data-fit-level='2'] .sheet-instructions {
+  padding: 5px 9px;
+  margin-bottom: 7px;
+}
+.print-sheet[data-fit-level='2'] .q-block {
+  margin-bottom: 6px;
+}
+.print-sheet[data-fit-level='2'] .mc-options {
+  gap: 1.5px;
+}
+.print-sheet[data-fit-level='2'] .open-answer-line {
+  height: 18px;
+  margin-top: 2px;
+}
+.print-sheet[data-fit-level='2'] .word-bank-box {
+  padding: 5px 8px;
+  margin-bottom: 6px;
+}
+.print-sheet[data-fit-level='2'] .ws-table td,
+.print-sheet[data-fit-level='2'] .cw-table td {
+  width: 23px;
+  height: 23px;
+  font-size: 0.94em;
+}
+.print-sheet[data-fit-level='2'] .parents-sign-box {
+  margin-top: 8px;
+  padding: 6px 10px;
+}
+
+.print-sheet[data-fit-level='3'] {
+  line-height: 1.2;
+  padding: 7.5mm 11mm;
+}
+.print-sheet[data-fit-level='3'] .sheet-header-row {
+  padding-bottom: 4px;
+  margin-bottom: 5px;
+}
+.print-sheet[data-fit-level='3'] .sheet-header-logo img {
+  height: 36px;
+}
+.print-sheet[data-fit-level='3'] .sheet-title {
+  margin: 2px 0 1px;
+  font-size: 1.24em;
+}
+.print-sheet[data-fit-level='3'] .sheet-subtitle {
+  margin: 0 0 5px;
+  font-size: 0.94em;
+}
+.print-sheet[data-fit-level='3'] .sheet-instructions {
+  padding: 4px 8px;
+  margin-bottom: 6px;
+}
+.print-sheet[data-fit-level='3'] .q-block {
+  margin-bottom: 4px;
+}
+.print-sheet[data-fit-level='3'] .q-stem {
+  margin-bottom: 2px;
+}
+.print-sheet[data-fit-level='3'] .mc-options {
+  gap: 1px;
+}
+.print-sheet[data-fit-level='3'] .open-answer-line {
+  height: 15px;
+  margin-top: 1px;
+}
+.print-sheet[data-fit-level='3'] .word-bank-box {
+  padding: 4px 8px;
+  margin-bottom: 5px;
+}
+.print-sheet[data-fit-level='3'] .ws-table td,
+.print-sheet[data-fit-level='3'] .cw-table td {
+  width: 20px;
+  height: 20px;
+  font-size: 0.88em;
+}
+.print-sheet[data-fit-level='3'] .parents-sign-box {
+  margin-top: 6px;
+  padding: 5px 8px;
+}
+
+.print-sheet[data-fit-level='4'] {
+  line-height: 1.15;
+  padding: 6mm 10mm;
+}
+.print-sheet[data-fit-level='4'] .sheet-header-row {
+  padding-bottom: 3px;
+  margin-bottom: 4px;
+}
+.print-sheet[data-fit-level='4'] .sheet-header-logo img {
+  height: 32px;
+}
+.print-sheet[data-fit-level='4'] .sheet-title {
+  margin: 1px 0;
+  font-size: 1.18em;
+}
+.print-sheet[data-fit-level='4'] .sheet-subtitle {
+  margin: 0 0 4px;
+  font-size: 0.9em;
+}
+.print-sheet[data-fit-level='4'] .sheet-instructions {
+  padding: 3px 7px;
+  margin-bottom: 4px;
+}
+.print-sheet[data-fit-level='4'] .q-block {
+  margin-bottom: 3px;
+}
+.print-sheet[data-fit-level='4'] .q-stem {
+  margin-bottom: 1px;
+}
+.print-sheet[data-fit-level='4'] .mc-options {
+  gap: 0;
+}
+.print-sheet[data-fit-level='4'] .open-answer-line {
+  height: 13px;
+  margin-top: 1px;
+}
+.print-sheet[data-fit-level='4'] .word-bank-box {
+  padding: 3px 6px;
+  margin-bottom: 4px;
+}
+.print-sheet[data-fit-level='4'] .ws-table td,
+.print-sheet[data-fit-level='4'] .cw-table td {
+  width: 18px;
+  height: 18px;
+  font-size: 0.82em;
+}
+.print-sheet[data-fit-level='4'] .parents-sign-box {
+  margin-top: 5px;
+  padding: 4px 8px;
+}
+
 /* Lock Screen & Interactive Projector Modes */
 .lock-screen {
   min-height: 100dvh;

@@ -1,6 +1,6 @@
 @page {
   size: A4 portrait;
-  margin: 12mm;
+  margin: 10mm;
 }
 
 @media print {
@@ -19,7 +19,8 @@
   .preview-toolbar,
   .editor-drawer,
   .status-banner,
-  .genizah-bar {
+  .genizah-bar,
+  .page-break-guide {
     display: none !important;
   }
 
@@ -47,16 +48,28 @@
     background: #ffffff !important;
     color: #000000 !important;
     font-family: 'David Libre', 'David', serif !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Strict 1-page A4 guard: prevents trailing margins from spilling an empty page 2 */
+  .print-sheet.fit-1-page .print-sheet-main {
+    max-height: 274mm !important;
+    overflow: hidden !important;
+  }
+
+  .print-sheet.fit-1-page.border-classic .print-sheet-main,
+  .print-sheet.fit-1-page.border-trees .print-sheet-main {
+    max-height: 262mm !important;
   }
 
   .print-sheet.border-classic {
-    border: 2.5px solid #1e293b !important;
-    padding: 8mm !important;
+    border: 2px solid #1e293b !important;
+    padding: 5.5mm !important;
   }
 
   .print-sheet.border-trees {
     border: 3px double #1e293b !important;
-    padding: 8mm !important;
+    padding: 5.5mm !important;
   }
 
   .print-sheet.bw-mode,

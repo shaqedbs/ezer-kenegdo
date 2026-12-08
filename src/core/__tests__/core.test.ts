@@ -12,6 +12,11 @@ import { generateBingoBoards } from '../bingoEngine';
 import { createDemoMaterial } from '../defaults';
 import { exportMaterialToDocx } from '../../exporters/docxExporter';
 import { normalizePayload } from '../../services/geminiService';
+import {
+  computeDocxFitProfile,
+  getDefaultTargetPages,
+  resolveTargetPages,
+} from '../a4Fit';
 
 describe('genizahGuard', () => {
   it('replaces Tetragrammaton and Elohim (with and without nikud) safely', () => {
@@ -205,5 +210,38 @@ describe('normalizePayload', () => {
       if (payload.type === 'crossword') expect(Array.isArray(payload.entries)).toBe(true);
       if (payload.type === 'lesson_plan') expect(Array.isArray(payload.steps)).toBe(true);
     }
+  });
+});
+
+describe('a4Fit', () => {
+  it('defaults single-page printables to 1 A4 page and multi-page kits to auto', () => {
+    expect(getDefaultTargetPages('worksheet')).toBe(1);
+    expect(getDefaultTargetPages('summary')).toBe(1);
+    expect(getDefaultTargetPages('quiz')).toBe(1);
+    expect(getDefaultTargetPages('wordsearch')).toBe(1);
+    expect(getDefaultTargetPages('crossword')).toBe(1);
+    expect(getDefaultTargetPages('life_skills')).toBe(1);
+    expect(getDefaultTargetPages('escape_room_print')).toBe('auto');
+    expect(getDefaultTargetPages('games_cards')).toBe('auto');
+    expect(getDefaultTargetPages('daf_kesher_bundle')).toBe('auto');
+  });
+
+  it('tightens DOCX margins and spacing when a dense worksheet targets 1 A4 page', () => {
+    const denseDoc = createDemoMaterial('worksheet');
+    denseDoc.printOptions.targetPages = 1;
+    if (denseDoc.payload.type === 'worksheet') {
+      // Duplicate sections to simulate a heavy 1-page worksheet
+      denseDoc.payload.sections = [
+        ...denseDoc.payload.sections,
+        ...denseDoc.payload.sections,
+      ];
+    }
+    const fitOne = computeDocxFitProfile(denseDoc);
+    denseDoc.printOptions.targetPages = 2;
+    const fitTwo = computeDocxFitProfile(denseDoc);
+
+    expect(resolveTargetPages(denseDoc)).toBe(2);
+    expect(fitOne.marginTopBottomTwips).toBeLessThan(fitTwo.marginTopBottomTwips);
+    expect(fitOne.spacingScale).toBeLessThan(fitTwo.spacingScale);
   });
 });

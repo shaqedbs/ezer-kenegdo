@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   DafKesherBundleData,
   EscapeRoomData,
@@ -8,6 +8,7 @@ import type {
   MaterialDocument,
   QuizData,
   SummaryData,
+  TargetPagesMode,
   WordSearchData,
   WorksheetData,
   CrosswordData,
@@ -16,14 +17,28 @@ import { generateWordSearch } from '../core/wordsearchEngine';
 import { generateCrossword } from '../core/crosswordEngine';
 import { generateBingoBoards } from '../core/bingoEngine';
 import { buildMatchingMivdak } from '../core/matchingQuiz';
+import {
+  A4_SINGLE_PAGE_SAFE_HEIGHT_PX,
+  A4_TWO_PAGES_SAFE_HEIGHT_PX,
+  resolveTargetPages,
+} from '../core/a4Fit';
 
 const HEB_LETTERS = ['א', 'ב', 'ג', 'ד'];
+const FIT_FONT_OFFSETS = [0, 0.5, 1.2, 2.0, 2.8];
+
+export interface A4FitStatus {
+  targetPages: TargetPagesMode;
+  fitLevel: number;
+  fits: boolean;
+  effectiveFontPt: number;
+}
 
 interface WorksheetPaperProps {
   doc: MaterialDocument;
   showAnswerKeyPage?: boolean;
   highlightPuzzleAnswers?: boolean;
   bundleSubView?: 'both' | 'daf_kesher' | 'mivdak';
+  onFitStatusChange?: (status: A4FitStatus) => void;
 }
 
 const SheetHeader: React.FC<{
@@ -77,9 +92,107 @@ export const WorksheetPaper: React.FC<WorksheetPaperProps> = ({
   showAnswerKeyPage = false,
   highlightPuzzleAnswers = false,
   bundleSubView = 'both',
+  onFitStatusChange,
 }) => {
+  const targetPages = resolveTargetPages(doc);
+  const mainRef = useRef<HTMLDivElement | null>(null);
+  const [fitLevel, setFitLevel] = useState(0);
+  const [measureNonce, setMeasureNonce] = useState(0);
+
+  // Reset fit level whenever document content or layout options change
+  useEffect(() => {
+    setFitLevel(0);
+  }, [
+    doc.id,
+    doc.updatedAt,
+    doc.printOptions.fontSizePt,
+    doc.printOptions.twoColumns,
+    doc.printOptions.borderStyle,
+    doc.printOptions.showChavruta,
+    doc.printOptions.targetPages,
+    bundleSubView,
+  ]);
+
+  // Re-measure on viewport resize or right before browser print layout
+  useEffect(() => {
+    const triggerMeasure = () => {
+      setFitLevel(0);
+      setMeasureNonce((n) => n + 1);
+    };
+    window.addEventListener('beforeprint', triggerMeasure);
+    window.addEventListener('resize', triggerMeasure);
+    return () => {
+      window.removeEventListener('beforeprint', triggerMeasure);
+      window.removeEventListener('resize', triggerMeasure);
+    };
+  }, []);
+
+  const effectiveFontPt =
+    targetPages === 'auto'
+      ? doc.printOptions.fontSizePt
+      : Math.max(
+          9.5,
+          Number(
+            (doc.printOptions.fontSizePt - (FIT_FONT_OFFSETS[fitLevel] ?? 0)).toFixed(1),
+          ),
+        );
+
+  useLayoutEffect(() => {
+    if (targetPages === 'auto') {
+      onFitStatusChange?.({
+        targetPages,
+        fitLevel: 0,
+        fits: true,
+        effectiveFontPt: doc.printOptions.fontSizePt,
+      });
+      return;
+    }
+
+    const el = mainRef.current;
+    if (!el) return;
+
+    // Reserve a bit more room when a decorative page border is enabled
+    const borderPenaltyPx = doc.printOptions.borderStyle === 'none' ? 0 : 42;
+    const maxSafePx =
+      (targetPages === 1
+        ? A4_SINGLE_PAGE_SAFE_HEIGHT_PX
+        : A4_TWO_PAGES_SAFE_HEIGHT_PX) - borderPenaltyPx;
+
+    // On narrow mobile screens (<600px), text wraps narrower than A4 (~700px printable width),
+    // so normalize measured height to canonical A4 width before deciding whether to compact.
+    const width = el.clientWidth || 700;
+    const rawHeight = el.scrollHeight;
+    const normalizedHeight =
+      width < 600 ? Math.round(rawHeight * (width / 690)) : rawHeight;
+
+    if (normalizedHeight > maxSafePx && fitLevel < 4) {
+      setFitLevel((lvl) => Math.min(4, lvl + 1));
+      return;
+    }
+
+    onFitStatusChange?.({
+      targetPages,
+      fitLevel,
+      fits: normalizedHeight <= maxSafePx,
+      effectiveFontPt,
+    });
+  }, [
+    targetPages,
+    fitLevel,
+    measureNonce,
+    effectiveFontPt,
+    doc.id,
+    doc.updatedAt,
+    doc.printOptions.borderStyle,
+    doc.printOptions.twoColumns,
+    doc.printOptions.fontSizePt,
+    bundleSubView,
+    onFitStatusChange,
+  ]);
+
   const sheetClasses = [
     'print-sheet',
+    targetPages === 1 ? 'fit-1-page' : '',
     doc.printOptions.colorMode === 'bw' ? 'bw-mode' : '',
     doc.printOptions.borderStyle === 'classic_trees'
       ? 'border-trees'
@@ -91,7 +204,7 @@ export const WorksheetPaper: React.FC<WorksheetPaperProps> = ({
     .join(' ');
 
   const sheetStyle: React.CSSProperties = {
-    fontSize: `${doc.printOptions.fontSizePt}pt`,
+    fontSize: `${effectiveFontPt}pt`,
   };
 
   const answersCollected: string[] = [];
@@ -888,40 +1001,46 @@ export const WorksheetPaper: React.FC<WorksheetPaperProps> = ({
   );
 
   return (
-    <div className={sheetClasses} style={sheetStyle}>
-      {doc.payload.type === 'daf_kesher_bundle' ? (
-        renderDafKesherBundle(doc.payload)
-      ) : (
-        <>
-          <SheetHeader doc={doc} />
-          <h2 className="sheet-title">{doc.title}</h2>
-          <p className="sheet-subtitle">{doc.subtitle}</p>
-          {doc.payload.type === 'worksheet'
-            ? renderWorksheetSections(doc.payload)
-            : null}
-          {doc.payload.type === 'summary' ? renderSummary(doc.payload) : null}
-          {doc.payload.type === 'wordsearch'
-            ? renderWordSearch(doc.payload)
-            : null}
-          {doc.payload.type === 'crossword'
-            ? renderCrossword(doc.payload)
-            : null}
-          {doc.payload.type === 'quiz' ? renderQuizSheet(doc.payload) : null}
-          {doc.payload.type === 'escape_room_digital' ||
-          doc.payload.type === 'escape_room_print'
-            ? renderEscapeRoomPrint(doc.payload)
-            : null}
-          {doc.payload.type === 'games_cards'
-            ? renderGamesCards(doc.payload)
-            : null}
-          {doc.payload.type === 'lesson_plan'
-            ? renderLessonPlan(doc.payload)
-            : null}
-          {doc.payload.type === 'life_skills'
-            ? renderLifeSkills(doc.payload)
-            : null}
-        </>
-      )}
+    <div
+      className={sheetClasses}
+      style={sheetStyle}
+      data-fit-level={targetPages === 'auto' ? 0 : fitLevel}
+    >
+      <div ref={mainRef} className="print-sheet-main">
+        {doc.payload.type === 'daf_kesher_bundle' ? (
+          renderDafKesherBundle(doc.payload)
+        ) : (
+          <>
+            <SheetHeader doc={doc} />
+            <h2 className="sheet-title">{doc.title}</h2>
+            <p className="sheet-subtitle">{doc.subtitle}</p>
+            {doc.payload.type === 'worksheet'
+              ? renderWorksheetSections(doc.payload)
+              : null}
+            {doc.payload.type === 'summary' ? renderSummary(doc.payload) : null}
+            {doc.payload.type === 'wordsearch'
+              ? renderWordSearch(doc.payload)
+              : null}
+            {doc.payload.type === 'crossword'
+              ? renderCrossword(doc.payload)
+              : null}
+            {doc.payload.type === 'quiz' ? renderQuizSheet(doc.payload) : null}
+            {doc.payload.type === 'escape_room_digital' ||
+            doc.payload.type === 'escape_room_print'
+              ? renderEscapeRoomPrint(doc.payload)
+              : null}
+            {doc.payload.type === 'games_cards'
+              ? renderGamesCards(doc.payload)
+              : null}
+            {doc.payload.type === 'lesson_plan'
+              ? renderLessonPlan(doc.payload)
+              : null}
+            {doc.payload.type === 'life_skills'
+              ? renderLifeSkills(doc.payload)
+              : null}
+          </>
+        )}
+      </div>
 
       {showAnswerKeyPage && answersCollected.length > 0 ? (
         <div className="answer-key-page" style={{ marginTop: 28 }}>

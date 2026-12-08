@@ -14,8 +14,10 @@ import type {
   MaterialType,
   NikudMode,
   SubjectType,
+  TargetPagesMode,
   TeachingContext,
 } from '../types/material';
+import { getDefaultTargetPages } from '../core/a4Fit';
 import {
   createDemoMaterial,
   DRIVE_SOURCE_SHORTCUTS,
@@ -79,6 +81,7 @@ export const QuickCreateStudio: React.FC<QuickCreateStudioProps> = ({
   const [gender, setGender] = useState<GenderMode>('boys');
   const [nikud, setNikud] = useState<NikudMode>('full');
   const [materialType, setMaterialType] = useState<MaterialType>('worksheet');
+  const [targetPages, setTargetPages] = useState<TargetPagesMode>(1);
   const [gameSubType, setGameSubType] = useState<GameSubType>('bingo');
   const [subject, setSubject] = useState<SubjectType>('parasha');
   const [customSubjectLabel, setCustomSubjectLabel] = useState('');
@@ -115,6 +118,7 @@ export const QuickCreateStudio: React.FC<QuickCreateStudioProps> = ({
   const handleSelectMaterialType = (mt: MaterialType) => {
     setMaterialType(mt);
     setNikud(getNikudDefaultForContext(context, mt));
+    setTargetPages(getDefaultTargetPages(mt));
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -207,6 +211,7 @@ export const QuickCreateStudio: React.FC<QuickCreateStudioProps> = ({
       sourceAttachment: sourceAttachment ?? undefined,
       simpleHebrew,
       showChavruta,
+      targetPages,
     };
 
     setLoading(true);
@@ -241,6 +246,7 @@ export const QuickCreateStudio: React.FC<QuickCreateStudioProps> = ({
     demo.context = context;
     demo.printOptions.simpleHebrew = simpleHebrew;
     demo.printOptions.showChavruta = showChavruta;
+    demo.printOptions.targetPages = targetPages;
     if (topic.trim()) {
       demo.title = `${topic.trim()} — ${gradeLabel}`;
     }
@@ -423,6 +429,45 @@ export const QuickCreateStudio: React.FC<QuickCreateStudioProps> = ({
             ))}
           </div>
         ) : null}
+
+        <div
+          style={{
+            marginTop: 14,
+            paddingTop: 12,
+            borderTop: '1px solid var(--border)',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <span
+            style={{
+              fontSize: '0.86rem',
+              fontWeight: 700,
+              color: 'var(--ink-primary)',
+            }}
+          >
+            התאמה להדפסה (A4):
+          </span>
+          {(
+            [
+              [1, 'עמוד A4 אחד (ללא גלישה)'],
+              [2, '2 עמודי A4 (מורחב)'],
+              ['auto', 'אוטומטי (ערכה מרובת עמודים)'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={String(val)}
+              type="button"
+              className={`pill-chip ${targetPages === val ? 'selected' : ''}`}
+              style={{ minHeight: 36, fontSize: '0.84rem' }}
+              onClick={() => setTargetPages(val)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </section>
 
       {/* Step 3: Subject & Content Source */}

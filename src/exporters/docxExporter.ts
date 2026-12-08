@@ -33,8 +33,16 @@ import { generateWordSearch } from '../core/wordsearchEngine';
 import { generateCrossword } from '../core/crosswordEngine';
 import { generateBingoBoards } from '../core/bingoEngine';
 import { buildMatchingMivdak } from '../core/matchingQuiz';
+import {
+  A4_HEIGHT_TWIPS,
+  A4_WIDTH_TWIPS,
+  computeDocxFitProfile,
+  type DocxFitProfile,
+} from '../core/a4Fit';
 
 const HEB_LETTERS = ['א', 'ב', 'ג', 'ד'];
+
+let activeFitProfile: DocxFitProfile | null = null;
 
 async function loadLogoBytes(): Promise<Uint8Array | null> {
   if (typeof fetch === 'undefined') return null;
@@ -59,7 +67,7 @@ function rtlRun(
     italics?: boolean;
   } = {},
 ): TextRun {
-  const halfPoints = (opts.sizePt ?? 12) * 2;
+  const halfPoints = Math.round((opts.sizePt ?? 12) * 2);
   return new TextRun({
     text,
     bold: opts.bold,
@@ -86,15 +94,17 @@ function rtlParagraph(
     pageBreakBefore?: boolean;
   } = {},
 ): Paragraph {
+  const scale = activeFitProfile?.spacingScale ?? 1;
+  const defaultLine = activeFitProfile?.lineSpacingTwips ?? 276;
   return new Paragraph({
     children,
     bidirectional: true,
     alignment: opts.alignment ?? AlignmentType.RIGHT,
     pageBreakBefore: opts.pageBreakBefore,
     spacing: {
-      before: opts.spacingBefore ?? 40,
-      after: opts.spacingAfter ?? 90,
-      line: opts.line ?? 276, // 1.15 spacing
+      before: Math.round((opts.spacingBefore ?? 40) * scale),
+      after: Math.round((opts.spacingAfter ?? 90) * scale),
+      line: opts.line ?? defaultLine,
     },
   });
 }
@@ -180,7 +190,10 @@ function buildTopHeaderTable(
           new ImageRun({
             type: 'png',
             data: logoBytes,
-            transformation: { width: 58, height: 54 },
+            transformation: {
+              width: activeFitProfile?.logoWidthPx ?? 56,
+              height: activeFitProfile?.logoHeightPx ?? 52,
+            },
           }),
         ],
       })
@@ -1178,178 +1191,202 @@ function renderLifeSkillsDoc(
 }
 
 export async function exportMaterialToDocx(
-  doc: MaterialDocument,
+  inputDoc: MaterialDocument,
   providedLogoBytes?: Uint8Array | null,
 ): Promise<Blob> {
   const logoBytes =
     providedLogoBytes !== undefined ? providedLogoBytes : await loadLogoBytes();
-  const borders = buildPageBorder(doc);
-  const pageProps = {
-    page: {
-      margin: { top: 720, right: 720, bottom: 720, left: 720 },
-      ...(borders ? { borders } : {}),
+  const fit = computeDocxFitProfile(inputDoc);
+  activeFitProfile = fit;
+
+  const doc: MaterialDocument = {
+    ...inputDoc,
+    printOptions: {
+      ...inputDoc.printOptions,
+      fontSizePt: fit.fontSizePt,
     },
   };
 
-  const sections: ISectionOptions[] = [];
-  const answerKeyParagraphs: Paragraph[] = [];
-
-  if (doc.payload.type === 'daf_kesher_bundle') {
-    const dkChildren = renderDafKesherSectionChildren(
-      doc.payload,
-      doc,
-      logoBytes,
-    );
-    sections.push({
-      properties: pageProps,
-      children: dkChildren,
-    });
-
-    const mivdak = renderMivdakSectionChildren(doc.payload, doc, logoBytes);
-    answerKeyParagraphs.push(...mivdak.answerKey);
-
-    // Split Mivdak header (1-col) and questions (2-col) using continuous section if needed,
-    // or put entire Mivdak in clean 2-column exam layout below header:
-    sections.push({
-      properties: {
-        ...pageProps,
-        column: doc.printOptions.twoColumns
-          ? { count: 2, space: 480, separate: true, equalWidth: true }
-          : undefined,
+  try {
+    const borders = buildPageBorder(doc);
+    const pageProps = {
+      page: {
+        size: {
+          width: A4_WIDTH_TWIPS,
+          height: A4_HEIGHT_TWIPS,
+        },
+        margin: {
+          top: fit.marginTopBottomTwips,
+          right: fit.marginLeftRightTwips,
+          bottom: fit.marginTopBottomTwips,
+          left: fit.marginLeftRightTwips,
+        },
+        ...(borders ? { borders } : {}),
       },
-      children: mivdak.children,
-    });
-  } else {
-    const header = buildTopHeaderTable(doc, logoBytes);
-    const titleBlock = buildTitleBlock(
-      doc.title,
-      doc.subtitle,
-      doc.printOptions.colorMode,
-    );
-    let bodyChildren: FileChild[] = [];
+    };
 
-    switch (doc.payload.type) {
-      case 'worksheet':
-        bodyChildren = renderWorksheetContent(
-          doc.payload,
-          doc,
-          answerKeyParagraphs,
-        );
-        break;
-      case 'summary':
-        bodyChildren = renderSummaryDoc(doc.payload, doc);
-        break;
-      case 'wordsearch':
-        bodyChildren = renderWordSearchDoc(
-          doc.payload,
-          doc,
-          answerKeyParagraphs,
-        );
-        break;
-      case 'crossword':
-        bodyChildren = renderCrosswordDoc(
-          doc.payload,
-          doc,
-          answerKeyParagraphs,
-        );
-        break;
-      case 'quiz': {
-        const qData = doc.payload as QuizData;
-        bodyChildren = [
-          rtlParagraph([
-            rtlRun(qData.instructions, {
-              sizePt: doc.printOptions.fontSizePt,
-              bold: true,
-            }),
-          ]),
-          ...qData.questions.flatMap((q, i) => {
-            answerKeyParagraphs.push(
-              rtlParagraph([
-                rtlRun(
-                  `${i + 1}. ${HEB_LETTERS[q.correctIndex]} — ${q.options[q.correctIndex]}`,
-                  { sizePt: 11 },
-                ),
-              ]),
-            );
-            return [
-              rtlParagraph(
-                [
-                  rtlRun(`${i + 1}. ${q.question}`, {
-                    sizePt: doc.printOptions.fontSizePt,
-                    bold: true,
-                  }),
-                ],
-                { spacingBefore: 100, spacingAfter: 30 },
-              ),
-              ...q.options.map((opt, oi) =>
+    const sections: ISectionOptions[] = [];
+    const answerKeyParagraphs: Paragraph[] = [];
+
+    if (doc.payload.type === 'daf_kesher_bundle') {
+      const dkChildren = renderDafKesherSectionChildren(
+        doc.payload,
+        doc,
+        logoBytes,
+      );
+      sections.push({
+        properties: pageProps,
+        children: dkChildren,
+      });
+
+      const mivdak = renderMivdakSectionChildren(doc.payload, doc, logoBytes);
+      answerKeyParagraphs.push(...mivdak.answerKey);
+
+      // Split Mivdak header (1-col) and questions (2-col) using continuous section if needed,
+      // or put entire Mivdak in clean 2-column exam layout below header:
+      sections.push({
+        properties: {
+          ...pageProps,
+          column: doc.printOptions.twoColumns
+            ? { count: 2, space: 480, separate: true, equalWidth: true }
+            : undefined,
+        },
+        children: mivdak.children,
+      });
+    } else {
+      const header = buildTopHeaderTable(doc, logoBytes);
+      const titleBlock = buildTitleBlock(
+        doc.title,
+        doc.subtitle,
+        doc.printOptions.colorMode,
+      );
+      let bodyChildren: FileChild[] = [];
+
+      switch (doc.payload.type) {
+        case 'worksheet':
+          bodyChildren = renderWorksheetContent(
+            doc.payload,
+            doc,
+            answerKeyParagraphs,
+          );
+          break;
+        case 'summary':
+          bodyChildren = renderSummaryDoc(doc.payload, doc);
+          break;
+        case 'wordsearch':
+          bodyChildren = renderWordSearchDoc(
+            doc.payload,
+            doc,
+            answerKeyParagraphs,
+          );
+          break;
+        case 'crossword':
+          bodyChildren = renderCrosswordDoc(
+            doc.payload,
+            doc,
+            answerKeyParagraphs,
+          );
+          break;
+        case 'quiz': {
+          const qData = doc.payload as QuizData;
+          bodyChildren = [
+            rtlParagraph([
+              rtlRun(qData.instructions, {
+                sizePt: doc.printOptions.fontSizePt,
+                bold: true,
+              }),
+            ]),
+            ...qData.questions.flatMap((q, i) => {
+              answerKeyParagraphs.push(
+                rtlParagraph([
+                  rtlRun(
+                    `${i + 1}. ${HEB_LETTERS[q.correctIndex]} — ${q.options[q.correctIndex]}`,
+                    { sizePt: 11 },
+                  ),
+                ]),
+              );
+              return [
                 rtlParagraph(
                   [
-                    rtlRun(`   ${HEB_LETTERS[oi]}. ${opt}`, {
+                    rtlRun(`${i + 1}. ${q.question}`, {
                       sizePt: doc.printOptions.fontSizePt,
+                      bold: true,
                     }),
                   ],
-                  { spacingBefore: 10, spacingAfter: 25 },
+                  { spacingBefore: 100, spacingAfter: 30 },
                 ),
-              ),
-            ];
-          }),
-        ];
-        break;
+                ...q.options.map((opt, oi) =>
+                  rtlParagraph(
+                    [
+                      rtlRun(`   ${HEB_LETTERS[oi]}. ${opt}`, {
+                        sizePt: doc.printOptions.fontSizePt,
+                      }),
+                    ],
+                    { spacingBefore: 10, spacingAfter: 25 },
+                  ),
+                ),
+              ];
+            }),
+          ];
+          break;
+        }
+        case 'escape_room_digital':
+        case 'escape_room_print':
+          bodyChildren = renderEscapeRoomPrintDoc(
+            doc.payload,
+            doc,
+            answerKeyParagraphs,
+          );
+          break;
+        case 'games_cards':
+          bodyChildren = renderGamesCardsDoc(doc.payload, doc);
+          break;
+        case 'lesson_plan':
+          bodyChildren = renderLessonPlanDoc(
+            doc.payload,
+            doc,
+            answerKeyParagraphs,
+          );
+          break;
+        case 'life_skills':
+          bodyChildren = renderLifeSkillsDoc(
+            doc.payload,
+            doc,
+            answerKeyParagraphs,
+          );
+          break;
       }
-      case 'escape_room_digital':
-      case 'escape_room_print':
-        bodyChildren = renderEscapeRoomPrintDoc(
-          doc.payload,
-          doc,
-          answerKeyParagraphs,
-        );
-        break;
-      case 'games_cards':
-        bodyChildren = renderGamesCardsDoc(doc.payload, doc);
-        break;
-      case 'lesson_plan':
-        bodyChildren = renderLessonPlanDoc(
-          doc.payload,
-          doc,
-          answerKeyParagraphs,
-        );
-        break;
-      case 'life_skills':
-        bodyChildren = renderLifeSkillsDoc(
-          doc.payload,
-          doc,
-          answerKeyParagraphs,
-        );
-        break;
+
+      sections.push({
+        properties: {
+          ...pageProps,
+          column: doc.printOptions.twoColumns
+            ? { count: 2, space: 480, separate: true, equalWidth: true }
+            : undefined,
+        },
+        children: [header, ...titleBlock, ...bodyChildren],
+      });
     }
 
-    sections.push({
-      properties: {
-        ...pageProps,
-        column: doc.printOptions.twoColumns
-          ? { count: 2, space: 480, separate: true, equalWidth: true }
-          : undefined,
-      },
-      children: [header, ...titleBlock, ...bodyChildren],
+    if (doc.printOptions.includeAnswerKey && answerKeyParagraphs.length > 0) {
+      sections.push({
+        properties: pageProps,
+        children: [
+          rtlParagraph(
+            [rtlRun(`תְּשׁוּבוֹן לַמּוֹרֶה — ${doc.title}`, { sizePt: 15, bold: true })],
+            { alignment: AlignmentType.CENTER, spacingAfter: 160 },
+          ),
+          ...answerKeyParagraphs,
+        ],
+      });
+    }
+
+    const wordDoc = new Document({
+      sections,
     });
+
+    return await Packer.toBlob(wordDoc);
+  } finally {
+    activeFitProfile = null;
   }
-
-  if (doc.printOptions.includeAnswerKey && answerKeyParagraphs.length > 0) {
-    sections.push({
-      properties: pageProps,
-      children: [
-        rtlParagraph(
-          [rtlRun(`תְּשׁוּבוֹן לַמּוֹרֶה — ${doc.title}`, { sizePt: 15, bold: true })],
-          { alignment: AlignmentType.CENTER, spacingAfter: 160 },
-        ),
-        ...answerKeyParagraphs,
-      ],
-    });
-  }
-
-  const wordDoc = new Document({
-    sections,
-  });
-
-  return Packer.toBlob(wordDoc);
 }
